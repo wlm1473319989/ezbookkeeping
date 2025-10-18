@@ -497,6 +497,10 @@ export interface TransactionDeleteRequest {
     readonly id: string;
 }
 
+export interface TransactionBatchDeleteRequest {
+    readonly ids: readonly string[];
+}
+
 export interface TransactionImportRequest {
     readonly transactions: TransactionCreateRequest[];
     readonly clientSessionId: string;

@@ -119,6 +119,22 @@
                                                 <v-icon :icon="mdiRefresh" size="24" />
                                                 <v-tooltip activator="parent">{{ tt('Refresh') }}</v-tooltip>
                                             </v-btn>
+                                            <v-btn density="compact" color="default" variant="text" size="24"
+                                                   class="ms-2" :icon="true"
+                                                   :disabled="loading || !transactions || transactions.length < 1"
+                                                   v-if="!selectionMode"
+                                                   @click="enterSelectionMode">
+                                                <v-icon :icon="mdiCheckboxMultipleOutline" size="24" />
+                                                <v-tooltip activator="parent">{{ tt('Select Transactions') }}</v-tooltip>
+                                            </v-btn>
+                                            <v-btn density="compact" color="default" variant="text" size="24"
+                                                   class="ms-2" :icon="true"
+                                                   v-else
+                                                   :disabled="deletingSelectedTransactions"
+                                                   @click="exitSelectionMode">
+                                                <v-icon :icon="mdiCloseBoxMultipleOutline" size="24" />
+                                                <v-tooltip activator="parent">{{ tt('Exit Selection') }}</v-tooltip>
+                                            </v-btn>
                                             <v-spacer/>
                                             <div class="transaction-keyword-filter ms-2">
                                                 <v-text-field density="compact" :disabled="loading"
@@ -172,6 +188,27 @@
                                         </div>
                                     </v-card-text>
 
+                                    <v-card-text class="pt-0" v-if="selectionMode">
+                                        <v-alert type="info" variant="tonal" density="comfortable" class="mt-4">
+                                            <div class="d-flex align-center flex-wrap ga-2">
+                                                <span>{{ tt('Selected Transactions', { count: selectedTransactionCountDisplay }) }}</span>
+                                                <v-spacer />
+                                                <v-btn size="small" variant="text" color="default"
+                                                       :disabled="!transactions || transactions.length < 1"
+                                                       @click="toggleSelectAllCurrentTransactions">
+                                                    {{ isCurrentPageFullySelected ? tt('Unselect Visible') : tt('Select Visible') }}
+                                                </v-btn>
+                                                <v-btn size="small" color="error" variant="tonal"
+                                                       class="ms-2"
+                                                       :loading="deletingSelectedTransactions"
+                                                       :disabled="!hasSelectedTransactions || deletingSelectedTransactions"
+                                                       @click="confirmDeleteSelectedTransactions">
+                                                    {{ tt('Delete Selected') }}
+                                                </v-btn>
+                                            </div>
+                                        </v-alert>
+                                    </v-card-text>
+
                                     <v-card-text class="transaction-calendar-container pt-0" v-if="pageType === TransactionListPageType.Calendar.type">
                                         <transaction-calendar day-has-transaction-class="font-weight-bold"
                                                               :readonly="loading" :is-dark-mode="isDarkMode"
@@ -185,6 +222,17 @@
                                     <v-table class="transaction-table" :hover="!loading">
                                         <thead>
                                         <tr>
+                                            <th class="transaction-table-column-select text-center" v-if="selectionMode">
+                                                <v-checkbox
+                                                    density="compact"
+                                                    hide-details
+                                                    :ripple="false"
+                                                    :model-value="isCurrentPageFullySelected"
+                                                    :indeterminate="hasSelectedTransactions && !isCurrentPageFullySelected"
+                                                    :disabled="!transactions || transactions.length < 1"
+                                                    @click.stop="toggleSelectAllCurrentTransactions"
+                                                />
+                                            </th>
                                             <th class="transaction-table-column-time text-no-wrap">
                                                 <v-menu ref="timeFilterMenu" class="transaction-time-menu"
                                                         eager location="bottom" max-height="500"
@@ -516,7 +564,7 @@
 
                                         <tbody v-if="loading && (!transactions || !transactions.length || transactions.length < 1)">
                                         <tr :key="itemIdx" v-for="itemIdx in skeletonData">
-                                            <td class="px-0" :colspan="showTagInTransactionListPage ? 6 : 5">
+                                            <td class="px-0" :colspan="(showTagInTransactionListPage ? 6 : 5) + (selectionMode ? 1 : 0)">
                                                 <v-skeleton-loader type="text" :loading="true"></v-skeleton-loader>
                                             </td>
                                         </tr>
@@ -524,7 +572,7 @@
 
                                         <tbody v-if="!loading && (!transactions || !transactions.length || transactions.length < 1)">
                                         <tr>
-                                            <td :colspan="showTagInTransactionListPage ? 6 : 5">{{ tt('No transaction data') }}</td>
+                                            <td :colspan="(showTagInTransactionListPage ? 6 : 5) + (selectionMode ? 1 : 0)">{{ tt('No transaction data') }}</td>
                                         </tr>
                                         </tbody>
 
@@ -533,7 +581,7 @@
                                                v-for="(transaction, idx) in transactions">
                                             <tr class="transaction-list-row-date no-hover text-sm"
                                                 v-if="pageType === TransactionListPageType.List.type && (idx === 0 || (idx > 0 && (transaction.gregorianCalendarYearDashMonthDashDay !== transactions[idx - 1]!.gregorianCalendarYearDashMonthDashDay)))">
-                                                <td :colspan="showTagInTransactionListPage ? 6 : 5" class="font-weight-bold">
+                                                <td :colspan="(showTagInTransactionListPage ? 6 : 5) + (selectionMode ? 1 : 0)" class="font-weight-bold">
                                                     <div class="d-flex align-center">
                                                         <span>{{ getDisplayLongDate(transaction) }}</span>
                                                         <v-chip class="ms-1" color="default" size="x-small"
@@ -544,7 +592,18 @@
                                                 </td>
                                             </tr>
                                             <tr class="transaction-table-row-data text-sm cursor-pointer"
-                                                @click="show(transaction)">
+                                                :class="{ 'selected-row': selectionMode && isTransactionSelected(transaction) }"
+                                                @click="onTransactionRowClick(transaction)">
+                                                <td class="transaction-table-column-select text-center" v-if="selectionMode">
+                                                    <v-checkbox
+                                                        density="compact"
+                                                        hide-details
+                                                        :ripple="false"
+                                                        :model-value="isTransactionSelected(transaction)"
+                                                        @click.stop
+                                                        @update:modelValue="(value: boolean | null) => setTransactionSelection(transaction, !!value)"
+                                                    />
+                                                </td>
                                                 <td class="transaction-table-column-time">
                                                     <div class="d-flex flex-column">
                                                         <span>{{ getDisplayTime(transaction) }}</span>
@@ -660,7 +719,7 @@ import CategoryFilterSettingsCard from '@/views/desktop/common/cards/CategoryFil
 import TransactionTagFilterSettingsCard from '@/views/desktop/common/cards/TransactionTagFilterSettingsCard.vue';
 import { TransactionEditPageType } from '@/views/base/transactions/TransactionEditPageBase.ts';
 
-import { ref, computed, useTemplateRef, watch, nextTick } from 'vue';
+import { ref, computed, reactive, useTemplateRef, watch, nextTick } from 'vue';
 import { useRouter, onBeforeRouteUpdate } from 'vue-router';
 import { useDisplay, useTheme } from 'vuetify';
 
@@ -890,9 +949,16 @@ const showCustomMonthDialog = ref<boolean>(false);
 const showFilterAccountDialog = ref<boolean>(false);
 const showFilterCategoryDialog = ref<boolean>(false);
 const showFilterTagDialog = ref<boolean>(false);
+const selectionMode = ref<boolean>(false);
+const deletingSelectedTransactions = ref<boolean>(false);
+const selectedTransactionsMap = reactive<Record<string, Transaction>>({});
 
 const isDarkMode = computed<boolean>(() => theme.global.name.value === ThemeType.Dark);
 const numeralSystem = computed<NumeralSystem>(() => getCurrentNumeralSystemType());
+const selectedTransactionsList = computed<Transaction[]>(() => Object.values(selectedTransactionsMap));
+const selectedTransactionCount = computed<number>(() => selectedTransactionsList.value.length);
+const selectedTransactionCountDisplay = computed<string>(() => numeralSystem.value.replaceWesternArabicDigitsToLocalizedDigits(selectedTransactionCount.value.toString()));
+const hasSelectedTransactions = computed<boolean>(() => selectedTransactionCount.value > 0);
 
 const allPageCounts = computed<NameNumeralValue[]>(() => {
     const pageCounts: NameNumeralValue[] = [];
@@ -974,6 +1040,24 @@ const transactions = computed<Transaction[]>(() => {
     } else {
         return [];
     }
+});
+
+const isCurrentPageFullySelected = computed<boolean>(() => {
+    if (!selectionMode.value) {
+        return false;
+    }
+
+    if (!transactions.value || transactions.value.length < 1) {
+        return false;
+    }
+
+    for (const transaction of transactions.value) {
+        if (!selectedTransactionsMap[transaction.id]) {
+            return false;
+        }
+    }
+
+    return true;
 });
 
 const recentDateRangeIndex = computed<number>({
@@ -1125,6 +1209,100 @@ function updateUrlWhenChanged(changed: boolean): void {
         transactionsStore.clearTransactions();
         router.push(`/transaction/list?${transactionsStore.getTransactionListPageParams(pageType.value)}`);
     }
+}
+
+function clearSelectedTransactions(): void {
+    for (const key of Object.keys(selectedTransactionsMap)) {
+        delete selectedTransactionsMap[key];
+    }
+}
+
+function enterSelectionMode(): void {
+    if (!transactions.value || transactions.value.length < 1) {
+        return;
+    }
+
+    selectionMode.value = true;
+}
+
+function exitSelectionMode(): void {
+    selectionMode.value = false;
+    deletingSelectedTransactions.value = false;
+    clearSelectedTransactions();
+}
+
+function isTransactionSelected(transaction: Transaction): boolean {
+    return !!selectedTransactionsMap[transaction.id];
+}
+
+function setTransactionSelection(transaction: Transaction, selected: boolean): void {
+    if (selected) {
+        selectedTransactionsMap[transaction.id] = transaction;
+    } else {
+        delete selectedTransactionsMap[transaction.id];
+    }
+}
+
+function toggleSelectAllCurrentTransactions(): void {
+    if (!transactions.value || transactions.value.length < 1) {
+        return;
+    }
+
+    const fullySelected = transactions.value.every(transaction => selectedTransactionsMap[transaction.id]);
+
+    if (fullySelected) {
+        for (const transaction of transactions.value) {
+            delete selectedTransactionsMap[transaction.id];
+        }
+    } else {
+        for (const transaction of transactions.value) {
+            selectedTransactionsMap[transaction.id] = transaction;
+        }
+    }
+}
+
+function onTransactionRowClick(transaction: Transaction): void {
+    if (selectionMode.value) {
+        const currentlySelected = isTransactionSelected(transaction);
+        setTransactionSelection(transaction, !currentlySelected);
+    } else {
+        show(transaction);
+    }
+}
+
+function confirmDeleteSelectedTransactions(): void {
+    if (!hasSelectedTransactions.value || deletingSelectedTransactions.value) {
+        return;
+    }
+
+    confirmDialog.value?.open('Are you sure you want to delete the selected transactions?')
+        .then(() => {
+            deleteSelectedTransactions();
+        })
+        .catch(() => {});
+}
+
+function deleteSelectedTransactions(): void {
+    const transactionsToDelete = selectedTransactionsList.value;
+
+    if (!transactionsToDelete.length) {
+        return;
+    }
+
+    deletingSelectedTransactions.value = true;
+
+    transactionsStore.deleteTransactionsInBatch({
+        transactions: transactionsToDelete,
+        defaultCurrency: defaultCurrency.value
+    }).then(() => {
+        deletingSelectedTransactions.value = false;
+        snackbar.value?.showMessage('Selected transactions deleted');
+        clearSelectedTransactions();
+        selectionMode.value = false;
+    }).catch(error => {
+        deletingSelectedTransactions.value = false;
+        snackbar.value?.showError(error);
+    });
 }
 
 function init(initProps: TransactionListProps): void {
@@ -1775,6 +1953,18 @@ onBeforeRouteUpdate((to) => {
     }
 });
 
+watch(selectionMode, (newValue) => {
+    if (!newValue) {
+        clearSelectedTransactions();
+    }
+});
+
+watch(loading, (newValue) => {
+    if (newValue) {
+        selectionMode.value = false;
+    }
+});
+
 watch(() => display.mdAndUp.value, (newValue) => {
     alwaysShowNav.value = newValue;
 
@@ -1820,6 +2010,20 @@ init(props);
 
 .v-table.transaction-table .transaction-list-row-date > td {
     height: 40px !important;
+}
+
+.transaction-table .transaction-table-column-select {
+    width: 52px;
+    white-space: nowrap;
+}
+
+.transaction-table .transaction-table-column-select .v-input--selection-controls {
+    margin: 0;
+    padding: 0;
+}
+
+.transaction-table-row-data.selected-row {
+    background-color: color-mix(in srgb, var(--v-theme-primary) 16%, transparent);
 }
 
 .transaction-table .transaction-table-column-time {

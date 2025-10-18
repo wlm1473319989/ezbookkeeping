@@ -1228,6 +1228,115 @@ func (a *TransactionsApi) TransactionDeleteHandler(c *core.WebContext) (any, *er
 	return true, nil
 }
 
+// TransactionBatchDeleteHandler deletes multiple existed transactions by request parameters for current user
+func (a *TransactionsApi) TransactionBatchDeleteHandler(c *core.WebContext) (any, *errs.Error) {
+	var transactionBatchDeleteReq models.TransactionBatchDeleteRequest
+	err := c.ShouldBindJSON(&transactionBatchDeleteReq)
+
+	if err != nil {
+		log.Warnf(c, "[transactions.TransactionBatchDeleteHandler] parse request failed, because %s", err.Error())
+		return nil, errs.NewIncompleteOrIncorrectSubmissionError(err)
+	}
+
+	if len(transactionBatchDeleteReq.Ids) == 0 {
+		return nil, errs.ErrParameterInvalid
+	}
+
+	if len(transactionBatchDeleteReq.Ids) > models.MaximumTransactionBatchDeleteCount {
+		return nil, errs.ErrParameterInvalid
+	}
+
+	utcOffset, err := c.GetClientTimezoneOffset()
+
+	if err != nil {
+		log.Warnf(c, "[transactions.TransactionBatchDeleteHandler] cannot get client timezone offset, because %s", err.Error())
+		return nil, errs.ErrClientTimezoneOffsetInvalid
+	}
+
+	uid := c.GetCurrentUid()
+	user, err := a.users.GetUserById(c, uid)
+
+	if err != nil {
+		if !errs.IsCustomError(err) {
+			log.Errorf(c, "[transactions.TransactionBatchDeleteHandler] failed to get user, because %s", err.Error())
+		}
+
+		return nil, errs.ErrUserNotFound
+	}
+
+	transactionIds := make([]int64, 0, len(transactionBatchDeleteReq.Ids))
+	transactionMap := make(map[int64]*models.Transaction, len(transactionBatchDeleteReq.Ids))
+	normalizedIds := make(map[int64]struct{}, len(transactionBatchDeleteReq.Ids))
+
+	for _, idStr := range transactionBatchDeleteReq.Ids {
+		idStr = strings.TrimSpace(idStr)
+
+		if idStr == "" {
+			return nil, errs.ErrParameterInvalid
+		}
+
+		transactionId, parseErr := utils.StringToInt64(idStr)
+
+		if parseErr != nil || transactionId < 1 {
+			return nil, errs.ErrParameterInvalid
+		}
+
+		if _, exists := normalizedIds[transactionId]; exists {
+			continue
+		}
+
+		transaction, getErr := a.transactions.GetTransactionByTransactionId(c, uid, transactionId)
+
+		if getErr != nil {
+			log.Errorf(c, "[transactions.TransactionBatchDeleteHandler] failed to get transaction \"id:%d\" for user \"uid:%d\", because %s", transactionId, uid, getErr.Error())
+			return nil, errs.Or(getErr, errs.ErrOperationFailed)
+		}
+
+		if transaction.Type == models.TRANSACTION_DB_TYPE_TRANSFER_IN {
+			log.Warnf(c, "[transactions.TransactionBatchDeleteHandler] cannot delete transaction \"id:%d\" for user \"uid:%d\", because transaction type is transfer in", transactionId, uid)
+			return nil, errs.ErrTransactionTypeInvalid
+		}
+
+		transactionEditable := user.CanEditTransactionByTransactionTime(transaction.TransactionTime, utcOffset)
+
+		if !transactionEditable {
+			return nil, errs.ErrCannotDeleteTransactionWithThisTransactionTime
+		}
+
+		transactionIds = append(transactionIds, transactionId)
+		transactionMap[transactionId] = transaction
+		normalizedIds[transactionId] = struct{}{}
+	}
+
+	if len(transactionIds) == 0 {
+		return nil, errs.ErrParameterInvalid
+	}
+
+	deleteProcessed := make(map[int64]struct{}, len(transactionIds))
+
+	for _, transactionId := range transactionIds {
+		if _, exists := deleteProcessed[transactionId]; exists {
+			continue
+		}
+
+		err = a.transactions.DeleteTransaction(c, uid, transactionId)
+
+		if err != nil {
+			log.Errorf(c, "[transactions.TransactionBatchDeleteHandler] failed to delete transaction \"id:%d\" for user \"uid:%d\", because %s", transactionId, uid, err.Error())
+			return nil, errs.Or(err, errs.ErrOperationFailed)
+		}
+
+		deleteProcessed[transactionId] = struct{}{}
+
+		if transaction, exists := transactionMap[transactionId]; exists && transaction.RelatedId > 0 {
+			deleteProcessed[transaction.RelatedId] = struct{}{}
+		}
+	}
+
+	log.Infof(c, "[transactions.TransactionBatchDeleteHandler] user \"uid:%d\" has deleted %d transactions", uid, len(transactionIds))
+	return true, nil
+}
+
 // TransactionParseImportDsvFileDataHandler returns the parsed file data by request parameters for current user
 func (a *TransactionsApi) TransactionParseImportDsvFileDataHandler(c *core.WebContext) (any, *errs.Error) {
 	uid := c.GetCurrentUid()

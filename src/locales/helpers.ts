@@ -1361,9 +1361,21 @@ export function useI18n() {
                 defaultCategories = DEFAULT_TRANSFER_CATEGORIES;
             }
 
+            const getLocalizedCategoryName = (rawName: string): string => {
+                const key = 'category.' + rawName;
+                const localizedValue = t(key, {}, { locale: locale });
+                const localizedName = typeof localizedValue === 'string' ? localizedValue : String(localizedValue);
+
+                if (localizedName === key) {
+                    return rawName;
+                }
+
+                return localizedName;
+            };
+
             for (const category of defaultCategories) {
                 const submitCategory: LocalizedPresetCategory = {
-                    name: t('category.' + category.name, {}, { locale: locale }),
+                    name: getLocalizedCategoryName(category.name),
                     type: categoryType,
                     icon: category.categoryIconId,
                     color: category.color,
@@ -1372,7 +1384,7 @@ export function useI18n() {
 
                 for (const subCategory of category.subCategories) {
                     const submitSubCategory: LocalizedPresetSubCategory = {
-                        name: t('category.' + subCategory.name, {}, { locale: locale }),
+                        name: getLocalizedCategoryName(subCategory.name),
                         type: categoryType,
                         icon: subCategory.categoryIconId,
                         color: subCategory.color

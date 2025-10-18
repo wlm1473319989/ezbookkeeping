@@ -81,7 +81,7 @@ func (p *alipayTransactionDataRowParser) Parse(ctx core.Context, user *models.Us
 	relatedAccountName := ""
 
 	if p.hasOriginalColumn(p.columns.relatedAccountColumnName) {
-		relatedAccountName = dataRow.GetData(p.columns.relatedAccountColumnName)
+		relatedAccountName = cleanAlipayAccountName(dataRow.GetData(p.columns.relatedAccountColumnName))
 	}
 
 	statusName := ""
@@ -124,7 +124,7 @@ func (p *alipayTransactionDataRowParser) Parse(ctx core.Context, user *models.Us
 			productName := ""
 
 			if p.hasOriginalColumn(p.columns.targetNameColumnName) {
-				targetName = dataRow.GetData(p.columns.targetNameColumnName)
+				targetName = cleanAlipayAccountName(dataRow.GetData(p.columns.targetNameColumnName))
 			}
 
 			if p.hasOriginalColumn(p.columns.productNameColumnName) {
@@ -200,6 +200,30 @@ func (p *alipayTransactionDataRowParser) Parse(ctx core.Context, user *models.Us
 func (p *alipayTransactionDataRowParser) hasOriginalColumn(columnName string) bool {
 	_, exists := p.existedOriginalDataColumns[columnName]
 	return exists
+}
+
+func cleanAlipayAccountName(name string) string {
+	name = strings.TrimSpace(name)
+
+	if name == "" {
+		return ""
+	}
+
+	delimiters := []string{"&", "＆"}
+
+	for _, delimiter := range delimiters {
+		if idx := strings.Index(name, delimiter); idx >= 0 {
+			trimmed := strings.TrimSpace(name[:idx])
+
+			if trimmed != "" {
+				return trimmed
+			}
+
+			return name
+		}
+	}
+
+	return name
 }
 
 // createAlipayTransactionDataRowParser returns alipay transaction data row parser

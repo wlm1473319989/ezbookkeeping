@@ -820,6 +820,9 @@ export const ALL_CATEGORY_ICONS: Record<string, IconInfo> = {
     '8100': {
         icon: 'lab la-adobe'
     },
+    '8300': {
+        icon: 'lab la-alipay'
+    },
     '9000': {
         icon: 'lab la-aws'
     },

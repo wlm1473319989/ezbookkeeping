@@ -726,3 +726,11 @@ func TestAlipayCsvFileImporterParseImportedData_NoTransactionData(t *testing.T) 
 	_, _, _, _, _, _, err = converter.ParseImportedData(context, user, []byte(data1), 0, nil, nil, nil, nil, nil)
 	assert.EqualError(t, err, errs.ErrNotFoundTransactionDataInFile.Message)
 }
+
+func TestCleanAlipayAccountName(t *testing.T) {
+	assert.Equal(t, "Test Account", cleanAlipayAccountName("Test Account&Promo"))
+	assert.Equal(t, "Test Account", cleanAlipayAccountName("Test Account＆Promo"))
+	assert.Equal(t, "Test Account", cleanAlipayAccountName("  Test Account & Promo  "))
+	assert.Equal(t, "Test Account", cleanAlipayAccountName("Test Account"))
+	assert.Equal(t, "", cleanAlipayAccountName("   "))
+}

@@ -16,7 +16,17 @@
                 </f7-link>
             </f7-nav-title>
             <f7-nav-right class="navbar-compact-icons">
-                <f7-link icon-f7="plus" :class="{ 'disabled': !canAddTransaction }" @click="add"></f7-link>
+                <f7-link icon-f7="checkmark_square"
+                         :class="{ 'disabled': loading || !hasTransactions }"
+                         v-if="pageType === TransactionListPageType.List.type && !selectionMode"
+                         @click="enterSelectionMode"></f7-link>
+                <f7-link icon-f7="close_round"
+                         :class="{ 'disabled': deletingSelectedTransactions }"
+                         v-if="pageType === TransactionListPageType.List.type && selectionMode"
+                         @click="exitSelectionMode"></f7-link>
+                <f7-link icon-f7="plus"
+                         :class="{ 'disabled': !canAddTransaction || selectionMode }"
+                         @click="add"></f7-link>
             </f7-nav-right>
 
             <f7-subnavbar :inner="false">
@@ -65,6 +75,23 @@
                 <f7-icon f7="ellipsis_vertical" :class="{ 'tabbar-item-changed': query.type > 0 || query.amountFilter || query.tagIds }"></f7-icon>
             </f7-link>
         </f7-toolbar>
+
+        <f7-block class="selection-info-block" v-if="selectionMode && pageType === TransactionListPageType.List.type">
+            <div class="display-flex align-items-center justify-content-space-between gap-2">
+                <span>{{ tt('Selected Transactions', { count: selectedTransactionCountDisplay }) }}</span>
+                <div class="display-flex align-items-center gap-1">
+                    <f7-button size="small" outline @click="toggleSelectAllVisibleTransactions">
+                        {{ isVisibleTransactionsFullySelected ? tt('Unselect Visible') : tt('Select Visible') }}
+                    </f7-button>
+                    <f7-button size="small" fill color="red"
+                               :disabled="!hasSelectedTransactions || deletingSelectedTransactions"
+                               @click="confirmDeleteSelectedTransactions">
+                        <f7-preloader v-if="deletingSelectedTransactions" size="16"></f7-preloader>
+                        {{ tt('Delete Selected') }}
+                    </f7-button>
+                </div>
+            </div>
+        </f7-block>
 
         <f7-block class="transaction-calendar-container margin-vertical" v-if="pageType === TransactionListPageType.Calendar.type">
             <transaction-calendar calendar-class="justify-content-center" week-day-name-type="short"
@@ -192,11 +219,12 @@
                              :id="getTransactionMonthListDomId(transactionMonthList.yearDashMonth)"
                              v-if="!isTransactionMonthListInvisible(transactionMonthList)"
                     >
-                        <f7-list-item swipeout chevron-center accordion-item
-                                      class="transaction-info"
+                        <f7-list-item :swipeout="!selectionMode" chevron-center accordion-item
+                                      :class="['transaction-info', { 'selected': selectionMode && isTransactionSelected(transaction) }]"
                                       :id="getTransactionDomId(transaction)"
-                                      :link="`/transaction/detail?id=${transaction.id}&type=${transaction.type}`"
+                                      :link="selectionMode ? undefined : `/transaction/detail?id=${transaction.id}&type=${transaction.type}`"
                                       :key="transaction.id"
+                                      @click="onTransactionItemClick(transaction, $event)"
                                       v-for="(transaction, idx) in transactionMonthList.items"
                         >
                             <template #media>
@@ -272,8 +300,17 @@
                                     </div>
                                 </div>
                             </template>
+                            <template #after v-if="selectionMode">
+                                <label class="checkbox">
+                                    <input type="checkbox"
+                                           :checked="isTransactionSelected(transaction)"
+                                           @change="onTransactionCheckboxChange(transaction, $event)">
+                                    <i class="icon-checkbox"></i>
+                                </label>
+                            </template>
                             <f7-swipeout-actions :left="textDirection === TextDirection.RTL"
-                                                 :right="textDirection === TextDirection.LTR">
+                                                 :right="textDirection === TextDirection.LTR"
+                                                 v-if="!selectionMode">
                                 <f7-swipeout-button color="primary" close
                                                     :text="tt('Duplicate')"
                                                     v-if="transaction.type !== TransactionType.ModifyBalance"
@@ -574,7 +611,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue';
+import { ref, computed, reactive, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import type { Router } from 'framework7/types';
 
 import { useI18n } from '@/locales/helpers.ts';
@@ -606,7 +643,7 @@ import {
     DateRangeScene,
     DateRange
 } from '@/core/datetime.ts';
-import { AmountFilterType } from '@/core/numeral.ts';
+import { AmountFilterType, type NumeralSystem } from '@/core/numeral.ts';
 import { TransactionType } from '@/core/transaction.ts';
 import type { TransactionCategory } from '@/models/transaction_category.ts';
 import type { Transaction } from '@/models/transaction.ts';
@@ -646,10 +683,11 @@ const {
     getCurrentLanguageTextDirection,
     getAllTransactionTagFilterTypes,
     getWeekdayShortName,
-    getCalendarDisplayDayOfMonthFromUnixTime
+    getCalendarDisplayDayOfMonthFromUnixTime,
+    getCurrentNumeralSystemType
 } = useI18n();
 
-const { showAlert, showToast, routeBackOnError } = useI18nUIComponents();
+const { showAlert, showToast, showConfirm, routeBackOnError } = useI18nUIComponents();
 
 const {
     pageType,
@@ -699,6 +737,15 @@ const {
     getDisplayMonthTotalAmount,
     getTransactionTypeName,
 } = useTransactionListPageBase();
+
+const selectionMode = ref<boolean>(false);
+const deletingSelectedTransactions = ref<boolean>(false);
+const selectedTransactionsMap = reactive<Record<string, Transaction>>({});
+const numeralSystem = computed<NumeralSystem>(() => getCurrentNumeralSystemType());
+const selectedTransactionsList = computed<Transaction[]>(() => Object.values(selectedTransactionsMap));
+const selectedTransactionCount = computed<number>(() => selectedTransactionsList.value.length);
+const selectedTransactionCountDisplay = computed<string>(() => numeralSystem.value.replaceWesternArabicDigitsToLocalizedDigits(selectedTransactionCount.value.toString()));
+const hasSelectedTransactions = computed<boolean>(() => selectedTransactionCount.value > 0);
 
 const environmentsStore = useEnvironmentsStore();
 const accountsStore = useAccountsStore();
@@ -770,6 +817,46 @@ const transactions = computed<TransactionMonthList[]>(() => {
     } else {
         return [];
     }
+});
+
+const visibleTransactions = computed<Transaction[]>(() => {
+    if (pageType.value !== TransactionListPageType.List.type) {
+        return [];
+    }
+
+    const result: Transaction[] = [];
+
+    for (const monthList of transactions.value) {
+        if (!monthList.items) {
+            continue;
+        }
+
+        for (const transaction of monthList.items) {
+            result.push(transaction);
+        }
+    }
+
+    return result;
+});
+
+const hasTransactions = computed<boolean>(() => visibleTransactions.value.length > 0);
+
+const isVisibleTransactionsFullySelected = computed<boolean>(() => {
+    if (!selectionMode.value) {
+        return false;
+    }
+
+    if (!visibleTransactions.value.length) {
+        return false;
+    }
+
+    for (const transaction of visibleTransactions.value) {
+        if (!selectedTransactionsMap[transaction.id]) {
+            return false;
+        }
+    }
+
+    return true;
 });
 
 const noTransaction = computed<boolean>(() => {
@@ -1398,6 +1485,115 @@ function edit(transaction: Transaction): void {
     props.f7router.navigate(`/transaction/edit?id=${transaction.id}&type=${transaction.type}`);
 }
 
+function clearSelectedTransactions(): void {
+    for (const key of Object.keys(selectedTransactionsMap)) {
+        delete selectedTransactionsMap[key];
+    }
+}
+
+function enterSelectionMode(): void {
+    if (!hasTransactions.value || pageType.value !== TransactionListPageType.List.type) {
+        return;
+    }
+
+    selectionMode.value = true;
+}
+
+function exitSelectionMode(): void {
+    selectionMode.value = false;
+    deletingSelectedTransactions.value = false;
+    clearSelectedTransactions();
+}
+
+function isTransactionSelected(transaction: Transaction): boolean {
+    return !!selectedTransactionsMap[transaction.id];
+}
+
+function setTransactionSelection(transaction: Transaction, selected: boolean): void {
+    if (selected) {
+        selectedTransactionsMap[transaction.id] = transaction;
+    } else {
+        delete selectedTransactionsMap[transaction.id];
+    }
+}
+
+function toggleSelectAllVisibleTransactions(): void {
+    if (!visibleTransactions.value.length) {
+        return;
+    }
+
+    const fullySelected = visibleTransactions.value.every(transaction => selectedTransactionsMap[transaction.id]);
+
+    if (fullySelected) {
+        for (const transaction of visibleTransactions.value) {
+            delete selectedTransactionsMap[transaction.id];
+        }
+    } else {
+        for (const transaction of visibleTransactions.value) {
+            selectedTransactionsMap[transaction.id] = transaction;
+        }
+    }
+}
+
+function onTransactionItemClick(transaction: Transaction, event: Event): void {
+    if (selectionMode.value) {
+        event.preventDefault();
+        event.stopPropagation();
+        const selected = isTransactionSelected(transaction);
+        setTransactionSelection(transaction, !selected);
+    }
+}
+
+function onTransactionCheckboxChange(transaction: Transaction, event: Event): void {
+    const target = event.target as HTMLInputElement | null;
+
+    if (!target) {
+        return;
+    }
+
+    setTransactionSelection(transaction, target.checked);
+}
+
+function confirmDeleteSelectedTransactions(): void {
+    if (!hasSelectedTransactions.value || deletingSelectedTransactions.value) {
+        return;
+    }
+
+    showConfirm('Are you sure you want to delete the selected transactions?', () => {
+        deleteSelectedTransactions();
+    });
+}
+
+function deleteSelectedTransactions(): void {
+    const transactionsToDelete = selectedTransactionsList.value;
+
+    if (!transactionsToDelete.length) {
+        return;
+    }
+
+    deletingSelectedTransactions.value = true;
+    showLoading();
+
+    transactionsStore.deleteTransactionsInBatch({
+        transactions: transactionsToDelete,
+        defaultCurrency: defaultCurrency.value
+    }).then(() => {
+        deletingSelectedTransactions.value = false;
+        hideLoading();
+        showToast(tt('Selected transactions deleted'));
+        exitSelectionMode();
+        setTransactionMonthListHeights(true)
+            .then(() => setTransactionMonthListHeights(false));
+    }).catch(error => {
+        deletingSelectedTransactions.value = false;
+        hideLoading();
+
+        if (!error.processed) {
+            showToast(error.message || error);
+        }
+    });
+}
+
 function remove(transaction: Transaction | null, confirm: boolean): void {
     if (!transaction) {
         showAlert('An error occurred');
@@ -1472,6 +1668,24 @@ function onTransactionMonthListCollapseStateChanged(): void {
         });
 }
 
+watch(selectionMode, (newValue) => {
+    if (!newValue) {
+        clearSelectedTransactions();
+    }
+});
+
+watch(pageType, (newValue) => {
+    if (selectionMode.value && newValue !== TransactionListPageType.List.type) {
+        exitSelectionMode();
+    }
+});
+
+watch(loading, (newValue) => {
+    if (newValue) {
+        selectionMode.value = false;
+    }
+});
+
 onMounted(() => {
     window.addEventListener('resize', onResize);
     onInfiniteScrolling(onScroll);
@@ -1501,6 +1715,10 @@ init();
 
 .list.transaction-info-list li.transaction-info .item-media + .item-inner {
     margin-inline-start: 0;
+}
+
+.list.transaction-info-list li.transaction-info.selected {
+    background-color: color-mix(in srgb, var(--f7-theme-color) 16%, transparent);
 }
 
 .list.transaction-info-list li.transaction-info .actual-item-inner {
@@ -1677,5 +1895,9 @@ html[dir="rtl"] .list.transaction-info-list li.transaction-info .transaction-foo
 
 .transaction-calendar-container .dp__main .dp__calendar .dp__calendar_row > .dp__calendar_item .transaction-calendar-daily-amounts > span.transaction-calendar-daily-amount {
     font-size: var(--ebk-transaction-calendar-amount-font-size);
+}
+
+.selection-info-block .button .preloader {
+    margin-inline-start: 0;
 }
 </style>

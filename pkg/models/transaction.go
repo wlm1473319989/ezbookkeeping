@@ -10,6 +10,7 @@ import (
 
 const MaximumTagsCountOfTransaction = 10
 const MaximumPicturesCountOfTransaction = 10
+const MaximumTransactionBatchDeleteCount = 200
 
 // TransactionType represents transaction type
 type TransactionType byte
@@ -288,6 +289,11 @@ type TransactionMoveBetweenAccountsRequest struct {
 // TransactionDeleteRequest represents all parameters of transaction deleting request
 type TransactionDeleteRequest struct {
 	Id int64 `json:"id,string" binding:"required,min=1"`
+}
+
+// TransactionBatchDeleteRequest represents parameters of transaction batch deleting request
+type TransactionBatchDeleteRequest struct {
+	Ids []string `json:"ids" binding:"required"`
 }
 
 // YearMonthRangeRequest represents all parameters of a request with year and month range
